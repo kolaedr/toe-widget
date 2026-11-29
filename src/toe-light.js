@@ -640,8 +640,6 @@ const fmtHours = slots => {
   const h = offRuns(slots).reduce((a, r) => a + (r.offEnd - r.offStart), 0) / 2;
   return { h, text: `${String(h).replace(".", ",")} год` };
 };
-// колір тексту в центрі малого циферблата: "bulb" — як лампочка, "text" — той самий відтінок, темніший на світлому фоні
-let CENTER_TINT = "bulb";
 // opts.compact — для малого віджета: тонше кільце, без підписів і тексту в центрі (там живі елементи),
 // поточний час — червоний трикутничок біля кільця.
 function drawRing(slots, now, size, P, unknown, opts) {
@@ -828,14 +826,15 @@ async function renderWidget(p, family) {
     centered(r => addText(r, `черга ${p.group}`, Font.mediumSystemFont(10), P.sub));
     dial.addSpacer(5);
     // центральна лінія: лампочка + до якої години триває поточний стан
-    // «до» напівжирне, час жирніший; усе кольору лампочки
+    // «до» напівжирне, час жирніший; лампочка й текст одного кольору — колір стану,
+    // на світлому фоні темніший (як таймер), щоб жовтий і зелений читались
     const [pre, main] = st.target ? ["до", hhmm(st.target)]
       : [null, m.unknown ? "немає даних" : st.state === "on" ? "без відкл." : "до 24:00"];
     const tw = f => f + 4 + (pre ? textW(pre + " ", f, "semibold") : 0) + textW(main, f, pre ? "bold" : "semibold") * (pre ? 1.03 : 1);
     const fs = [20, 18, 17, 16, 15, 14, 13].find(f => tw(f) <= hole - 24) || 13;
-    const tint = m.unknown ? P.sub : CENTER_TINT === "bulb" ? P[st.state] : P[TIMER_COLOR[st.state]];
+    const tint = m.unknown ? P.sub : P[TIMER_COLOR[st.state]];
     centered(r => {
-      addBulb(r, P, st.state, fs + 2);
+      addBulb(r, P, st.state, fs + 2).tintColor = tint;
       r.addSpacer(4);
       if (pre) { addText(r, pre, Font.semiboldSystemFont(fs), tint); r.addSpacer(Math.round(fs * 0.25)); }
       addText(r, main, pre ? Font.heavySystemFont(fs) : Font.semiboldSystemFont(fs), tint);
