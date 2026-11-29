@@ -813,7 +813,7 @@ async function renderWidget(p, family) {
   const W = widgetWidth(fam === "small" ? "small" : "medium");
 
   if (fam === "small") {
-    // циферблат доби на весь віджет; всередині: «4.1 · 💡 до» / великий час / час оновлення. Без таймера.
+    // циферблат доби на весь віджет; всередині: «до 💡 4.1» / великий час / час оновлення. Без таймера.
     w.setPadding(5, 5, 5, 5);
     const D = Math.round(W - 10);
     const row = w.addStack(); row.addSpacer();
@@ -825,16 +825,14 @@ async function renderWidget(p, family) {
     const hole = (D / 2 - 3 - Math.round(D * 0.1)) * 2;
 
     dial.addSpacer();
-    // рядок 1: «4.1 · 💡 до» — черга сірим, лампочка й «до» кольору стану, усе розміром як черга.
+    // рядок 1: «до 💡 4.1» — «до» й лампочка кольору стану, черга сірим; лампочка більша, посередині.
     // Без фіксованих розмірів стеків: на iPhone Scriptable обрізав їх уміст.
     const tint = m.unknown ? P.sub : P[TIMER_COLOR[st.state]];
     centered(r => {
+      if (st.target) { addText(r, "до", Font.semiboldSystemFont(10), tint); r.addSpacer(5); }
+      addBulb(r, P, st.state, 16).tintColor = tint;
+      r.addSpacer(5);
       addText(r, p.group, Font.mediumSystemFont(10), P.sub);
-      r.addSpacer(4);
-      addText(r, "·", Font.mediumSystemFont(10), P.sub);
-      r.addSpacer(4);
-      addBulb(r, P, st.state, 11).tintColor = tint;
-      if (st.target) { r.addSpacer(2); addText(r, "до", Font.semiboldSystemFont(10), tint); }
     });
     dial.addSpacer(2);
     // рядок 2: великий час рівно по центру (або короткий текст, коли змін немає)
