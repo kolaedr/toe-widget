@@ -79,8 +79,8 @@ function accentName(p) {
 }
 // кольори тексту статусу (таймер): на світлому фоні темніші, щоб читалися
 const TXT = {
-  light: { on: "#1E8E3E", off: "#D1342A" },
-  dark:  { on: "#32D74B", off: "#FF6961" },
+  light: { on: "#1E8E3E", off: "#D1342A", sw: "#C97A00" },
+  dark:  { on: "#32D74B", off: "#FF6961", sw: "#FFB340" },
 };
 function isDark(theme) {
   if (theme === "dark") return true;
@@ -108,9 +108,11 @@ function makePalette(p) {
   const mk = k => dyn(L[k], D[k]);
   return {
     bg: mk("bg"), text: mk("text"), sub: mk("sub"), head: mk("head"),
-    tOn: dyn(TXT.light.on, TXT.dark.on), tOff: dyn(TXT.light.off, TXT.dark.off),
+    tOn: dyn(TXT.light.on, TXT.dark.on), tOff: dyn(TXT.light.off, TXT.dark.off), tSw: dyn(TXT.light.sw, TXT.dark.sw),
     // у DrawContext динамічні кольори ненадійні, тому для підписів під смужкою вибираємо колір одразу
     subHex: isDark(theme) ? D.sub : L.sub,
+    textHex: isDark(theme) ? D.text : L.text,
+    ringBgHex: isDark(theme) ? "#3A3A3C" : "#E5E5EA",
     on: new Color(STATUS.on), off: new Color(STATUS.off), sw: new Color(STATUS.sw), unknown: new Color(STATUS.unknown),
   };
 }
@@ -124,13 +126,6 @@ function slotDate(base, slot) {
   const d = new Date(base.getFullYear(), base.getMonth(), base.getDate(), 0, 0, 0, 0);
   d.setMinutes(slot * 30);
   return d;
-}
-function humanDur(min) {
-  if (min < 1) return "менше хвилини";
-  const h = Math.floor(min / 60), m = min % 60;
-  if (h === 0) return `${m} хв`;
-  if (m === 0) return `${h} год`;
-  return `${h} год ${m} хв`;
 }
 // "о 10:30" / "об 11:00"
 const at = s => (Math.floor(s / 2) === 11 ? "об " : "о ") + slotToTime(s);
@@ -290,68 +285,66 @@ function outageBlocks(slots) {
 }
 const rangeText = b => `${slotToTime(b.offStart)}–${slotToTime(b.offEnd)}`;
 
+// лише проміжки, коли світла точно немає (червоні), без перемикань -> [{offStart, offEnd}]
+function offRuns(slots) {
+  const out = [];
+  if (!slots) return out;
+  let i = 0;
+  while (i < 48) {
+    if (slots[i] !== "off") { i++; continue; }
+    const st = i;
+    while (i < 48 && slots[i] === "off") i++;
+    out.push({ offStart: st, offEnd: i });
+  }
+  return out;
+}
+
 // ---------- стан "зараз" ----------
-// lead — текст без зворотного відліку, leadShort — те саме без дужок «можливо …», target — момент, до якого
-// рахуємо «через …», next — до якого стану йде відлік («off» — до відключення, «on» — до повернення світла).
+// Проста логіка: таймер завжди рахує до наступної зміни стану й фарбується кольором того стану, що настане.
+//   світло є    → до перемикання (жовтий) або до відключення (червоний)
+//   перемикання → до відключення (червоний) або до увімкнення (зелений)
+//   світла немає → до перемикання (жовтий) або до увімкнення (зелений)
+// lead — текст перед таймером, target — момент зміни, next — стан після зміни ("on" | "off" | "sw").
 // Сам відлік малює iOS, тому він іде й тоді, коли віджет давно не оновлювався.
+const LEAD = { // [дієслово, прийменник]
+  on:  { off: ["вимкнуть", "о"], sw: ["вимкнуть", "з"] },
+  off: { on: ["увімкнуть", "о"], sw: ["увімкнуть", "з"] },
+  sw:  { off: ["вимкнуть", "о"], on: ["увімкнуть", "до"] },
+};
+const SHORT_VERB = { "вимкнуть": "вимк.", "увімкнуть": "увімк." };
+const TITLES = { on: "Світло є", off: "Світла немає", sw: "Перемикання" };
+
 function computeStatus(today, tomorrow, now) {
   const slot = now.getHours() * 2 + (now.getMinutes() >= 30 ? 1 : 0);
   const t = today || new Array(48).fill("on");
   const state = t[slot];
-  const nowMs = now.getTime();
-  const tomorrowDate = new Date(nowMs + 864e5);
-  const minsTo = d => Math.max(0, Math.round((d - nowMs) / 60000));
-  const result = (title, lead, target, short, next, leadShort) => ({
-    state, title, lead, leadShort: leadShort || lead, target, next: next || null, short, slot,
-    sub: target ? `${lead} · через ${humanDur(minsTo(target))}` : lead,
-  });
+  const title = TITLES[state];
+  const result = (lead, target, next, short) => ({ state, title, lead, target, next, short, slot });
 
-  const todayBlocks = outageBlocks(today);
-  const tomorrowBlocks = outageBlocks(tomorrow);
+  // шукаємо наступну зміну стану: спершу в сьогоднішньому графіку, далі — в завтрашньому (якщо він є)
+  const all = tomorrow ? t.concat(tomorrow) : t;
+  let i = slot + 1;
+  while (i < all.length && all[i] === state) i++;
 
+  if (i < all.length) {
+    const next = all[i];
+    const tmr = i >= 48;
+    const time = slotToTime(i % 48);
+    const [verb, prep0] = (LEAD[state] && LEAD[state][next]) || [next === "off" ? "вимкнуть" : "увімкнуть", "о"];
+    const prep = prep0 === "о" && Math.floor((i % 48) / 2) === 11 ? "об" : prep0; // «об 11:00»
+    const when = `${tmr ? "завтра " : ""}${prep} ${time}`;
+    const target = slotDate(tmr ? new Date(now.getTime() + 864e5) : now, i % 48);
+    return result(`${verb} ${when}`, target, next, `${SHORT_VERB[verb]} ${when}`);
+  }
+
+  // до кінця відомого графіка змін немає
   if (state === "on") {
-    let b = todayBlocks.find(x => x.start > slot), base = now, dayWord = "";
-    if (!b && tomorrow) { b = tomorrowBlocks[0]; base = tomorrowDate; dayWord = "завтра "; }
-    if (b) {
-      const warn = b.start < b.offStart ? ` (можливо з ${slotToTime(b.start)})` : "";
-      const lead = `вимкнуть ${dayWord}${at(b.offStart)}`;
-      return result("Світло є", lead + warn, slotDate(base, b.offStart), `${dayWord}вимк. ${slotToTime(b.offStart)}`, "off", lead);
-    }
-    if (todayBlocks.length) {
-      return result("Світло є", tomorrow ? "сьогодні й завтра відключень більше немає" : "сьогодні відключень більше немає", null, "без відключень");
-    }
-    return result("Світло є", tomorrow ? "сьогодні й завтра без відключень" : "на сьогодні відключень не заплановано", null, "без відключень");
+    const anyToday = outageBlocks(today).length > 0;
+    if (anyToday) return result(tomorrow ? "сьогодні й завтра відключень більше немає" : "сьогодні відключень більше немає", null, null, "без відключень");
+    return result(tomorrow ? "сьогодні й завтра без відключень" : "на сьогодні відключень не заплановано", null, null, "без відключень");
   }
-
-  // всередині блоку без світла; якщо він упирається в північ — продовження в завтрашньому графіку
-  const b = todayBlocks.find(x => x.start <= slot && slot < x.end);
-  const cont = b.end === 48 && tomorrow && tomorrow[0] !== "on" && tomorrowBlocks.length ? tomorrowBlocks[0] : null;
-  const endSlot = cont ? cont.end : b.end;
-  const endBase = cont ? tomorrowDate : now;
-  const dayWord = cont ? "завтра " : "";
-  const endDate = slotDate(endBase, endSlot);
-
-  if (state === "off") {
-    // коли закінчується саме відключення (далі може бути перемикання)
-    let retSlot = b.offEnd, retBase = now;
-    if (b.offEnd === b.end && cont) {
-      retBase = tomorrowDate;
-      retSlot = tomorrow[0] === "off" ? cont.offEnd : 0;
-    }
-    const retTomorrow = retBase !== now;
-    const sameAsEnd = retSlot === endSlot && retBase === endBase;
-    const tail = sameAsEnd ? "" : ` (можливо до ${cont && !retTomorrow ? "завтра " : ""}${slotToTime(endSlot)})`;
-    const lead = `увімкнуть ${retTomorrow ? "завтра " : ""}${at(retSlot)}`;
-    return result("Світла немає", lead + tail, slotDate(retBase, retSlot),
-      `увімк. ${retTomorrow ? "завтра " : ""}${slotToTime(retSlot)}`, "on", lead);
-  }
-
-  if (slot < b.offStart) {
-    return result("Перемикання", `вимкнення ${rangeText(b)}`, slotDate(now, b.offStart), `вимк. ${slotToTime(b.offStart)}`, "off");
-  }
-  return result("Перемикання", `увімкнуть до ${dayWord}${slotToTime(endSlot)}`, endDate, `до ${slotToTime(endSlot)}`, "on");
+  return result(state === "off" ? "без світла до кінця доби" : "перемикання до кінця доби", null, null, "до 24:00");
 }
-
 
 // коли наступного разу зміниться стан (on/off/sw) — щоб попросити iOS оновити віджет саме тоді
 function nextChange(today, tomorrow, now) {
@@ -503,7 +496,7 @@ const compactRange = b => `${compactTime(b.offStart)}–${compactTime(b.offEnd)}
 function dayLine(word, slots, nowSlot, maxW, size, weight) {
   if (!slots) return null;
   const fits = s => textW(s, size, weight) <= maxW;
-  const all = outageBlocks(slots);
+  const all = offRuns(slots);
   if (!all.length) return `${word}: без відключень`;
   const left = nowSlot == null ? all : all.filter(b => b.offEnd > nowSlot);
   const sets = nowSlot == null ? [all] : [all, left.length ? left : all];
@@ -530,8 +523,8 @@ async function buildModel(p) {
   // немає ні звʼязку, ні кешу — не вдаємо, що світло є
   const unknown = data.offline && !data.fetchedAt;
   const st = unknown
-    ? { state: "unknown", title: "Немає даних", lead: "немає звʼязку з сервером TOE", leadShort: "немає звʼязку з TOE", target: null, next: null,
-        sub: "немає звʼязку з сервером TOE", short: "немає даних", slot: 0 }
+    ? { state: "unknown", title: "Немає даних", lead: "немає звʼязку з сервером TOE", target: null, next: null,
+        short: "немає даних", slot: 0 }
     : computeStatus(todaySlots, tomorrowSlots, now);
   if (!data.offline) await scheduleNotifications(p, todaySlots, tomorrowSlots, now);
 
@@ -607,15 +600,15 @@ function addHeader(w, P, m, p, titleSize, cw) {
   addSync(row, P, m, p, cw - left - 8);
 }
 
-// рядок 2: «вимкнуть о 19:30 · 44:59». Текст і таймер одного розміру, таймер жирний і кольоровий.
+// рядок 2: «вимкнуть о 19:30 · 44:59». Текст і таймер одного розміру, таймер жирний
+// і пофарбований кольором стану, який настане (жовтий — перемикання, червоний — відключення, зелений — світло).
 // Таймер малює iOS, тож він іде й без оновлення віджета.
+const TIMER_COLOR = { on: "tOn", off: "tOff", sw: "tSw" };
 function addLead(w, P, st, size, cw, lines) {
   if (!st.target) { addText(w, st.lead, Font.systemFont(size), P.sub, lines || 1); return; }
-  const timerColor = st.next === "off" ? P.tOff : P.tOn;
+  const timerColor = P[TIMER_COLOR[st.next]] || P.tOn;
   const timerW = textW("00:00:00", size, "bold");
   const sep = " · ";
-  const variants = st.leadShort && st.leadShort !== st.lead ? [st.lead, st.leadShort] : [st.lead];
-  const fit = variants.find(v => textW(v + sep, size, "regular") + timerW <= cw);
   const addTimer = row => {
     const d = row.addDate(st.target);
     d.applyTimerStyle();
@@ -624,65 +617,127 @@ function addLead(w, P, st, size, cw, lines) {
     d.lineLimit = 1;
     d.leftAlignText();
   };
-  if (fit) {
+  if (textW(st.lead + sep, size, "regular") + timerW <= cw) {
     const row = w.addStack();
     row.centerAlignContent();
-    addText(row, fit + sep, Font.systemFont(size), P.sub);
+    addText(row, st.lead + sep, Font.systemFont(size), P.sub);
     addTimer(row);
     row.addSpacer();
   } else {
-    // вузький віджет: текст зверху, відлік окремим рядком тим самим розміром
-    addText(w, st.leadShort || st.lead, Font.systemFont(size), P.sub, lines || 2);
+    // вузький віджет: текст зверху, таймер окремим рядком
+    addText(w, st.lead, Font.systemFont(size), P.sub, lines || 2);
     const row = w.addStack();
     row.centerAlignContent();
-    addText(row, "через ", Font.systemFont(size), P.sub);
     addTimer(row);
     row.addSpacer();
   }
 }
 
-// графік дня -> відрізки [{st, from, to}] (слоти по 30 хв)
-function segments(slots) {
+// ---------- кільце доби (великий віджет) ----------
+// 24 секції по годині (кожна з двох половин по 30 хв), 00:00 угорі, за годинниковою стрілкою.
+// Минулі півгодини притушені, поточний момент — стрілка. У центрі — скільки годин без світла за добу.
+const fmtHours = slots => {
+  const h = offRuns(slots).reduce((a, r) => a + (r.offEnd - r.offStart), 0) / 2;
+  return { h, text: `${String(h).replace(".", ",")} год` };
+};
+function drawRing(slots, now, size, P, unknown) {
   const arr = slots || new Array(48).fill("on");
-  const out = [];
-  let i = 0;
-  while (i < 48) {
-    const st = arr[i]; let j = i;
-    while (j < 48 && arr[j] === st) j++;
-    out.push({ st, from: i, to: j });
-    i = j;
-  }
-  return out;
-}
-const STATE_WORDS = { on: "світло є", off: "немає", sw: "перемик.", unknown: "невідомо" };
+  const ctx = new DrawContext();
+  ctx.size = new Size(size, size);
+  ctx.opaque = false;
+  ctx.respectScreenScale = true;
 
-// колонка «Сьогодні» / «Завтра» для великого віджета: графік словами
-function addDayColumn(parent, P, title, slots, nowSlot, maxRows, missingText, colW) {
+  const c = size / 2;
+  const R = c - 6;                       // зовнішній радіус (запас під стрілку)
+  const r = R - Math.round(size * 0.14); // внутрішній радіус
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const ang = min => (min / 1440) * 2 * Math.PI - Math.PI / 2;
+  const pt = (a, rad) => new Point(c + rad * Math.cos(a), c + rad * Math.sin(a));
+  const GAP = 0.03; // проміжок між годинами, рад
+
+  const sector = (a0, a1, color) => {
+    const n = Math.max(3, Math.ceil((a1 - a0) / 0.02));
+    const p = new Path();
+    p.move(pt(a0, R));
+    for (let k = 1; k <= n; k++) p.addLine(pt(a0 + ((a1 - a0) * k) / n, R));
+    for (let k = n; k >= 0; k--) p.addLine(pt(a0 + ((a1 - a0) * k) / n, r));
+    p.closeSubpath();
+    ctx.addPath(p);
+    ctx.setFillColor(color);
+    ctx.fillPath();
+  };
+  const col = (st, past) => new Color(STATUS[st] || STATUS.on, past && !unknown ? 0.3 : 1);
+
+  for (let h = 0; h < 24; h++) {
+    const s0 = arr[h * 2], s1 = arr[h * 2 + 1];
+    const p0 = h * 60 + 30 <= nowMin, p1 = (h + 1) * 60 <= nowMin;
+    const a0 = ang(h * 60) + GAP / 2, am = ang(h * 60 + 30), a1 = ang((h + 1) * 60) - GAP / 2;
+    if (s0 === s1 && p0 === p1) sector(a0, a1, col(s0, p0));
+    else { sector(a0, am, col(s0, p0)); sector(am, a1, col(s1, p1)); }
+  }
+
+  // підписи годин усередині кільця
+  const LS = Math.max(8, Math.round(size * 0.055));
+  ctx.setFont(Font.mediumSystemFont(LS));
+  ctx.setTextColor(new Color(P.subHex));
+  ctx.setTextAlignedCenter();
+  for (const h of [0, 6, 12, 18]) {
+    const q = pt(ang(h * 60), r - LS - 1);
+    ctx.drawTextInRect(String(h), new Rect(q.x - 12, q.y - LS * 0.65, 24, LS + 4));
+  }
+
+  // центр: скільки без світла
+  // вільна ширина між підписами «18» і «6»
+  const inner = (r - LS - 1 - 12) * 2;
+  const info = unknown ? { text: "—" } : fmtHours(slots);
+  const big = [24, 22, 20, 18, 16, 14].find(f => textW(info.text, f, "bold") <= inner - 4) || 13;
+  ctx.setFont(Font.boldSystemFont(big));
+  ctx.setTextColor(new Color(P.textHex));
+  ctx.drawTextInRect(info.text, new Rect(c - inner / 2, c - big * 0.95, inner, big + 6));
+  ctx.setFont(Font.systemFont(Math.max(9, Math.round(size * 0.065))));
+  ctx.setTextColor(new Color(P.subHex));
+  ctx.drawTextInRect(unknown ? "немає даних" : "без світла", new Rect(c - inner / 2, c + big * 0.3, inner, 16));
+
+  // стрілка «зараз»
+  const an = ang(nowMin);
+  const hand = () => { const p = new Path(); p.move(pt(an, r - 3)); p.addLine(pt(an, R + 3)); ctx.addPath(p); ctx.strokePath(); };
+  ctx.setStrokeColor(new Color("#1C1C1E", 0.9)); ctx.setLineWidth(4); hand();
+  ctx.setStrokeColor(new Color("#FFFFFF")); ctx.setLineWidth(2); hand();
+  const tip = pt(an, R + 1);
+  ctx.setFillColor(new Color("#1C1C1E", 0.9)); ctx.fillEllipse(new Rect(tip.x - 4, tip.y - 4, 8, 8));
+  ctx.setFillColor(new Color("#FFFFFF")); ctx.fillEllipse(new Rect(tip.x - 2.5, tip.y - 2.5, 5, 5));
+  return ctx.getImage();
+}
+
+// права колонка біля кільця: сьогоднішні відключення (лише червоні проміжки)
+function addTodayList(parent, P, slots, nowSlot, colW, unknown) {
   const col = parent.addStack();
   col.layoutVertically();
-  col.size = new Size(colW, 0);
-  const fs = colW < 140 ? 10 : 11;
-  addText(col, title, Font.semiboldSystemFont(13), P.text);
-  col.addSpacer(5);
-  // для сьогодні відсутній графік = без відключень; для завтра — графік ще не опублікували
-  if (!slots && missingText) { addText(col, missingText, Font.systemFont(12), P.sub); return; }
-  let segs = segments(slots);
-  // для сьогодні не показуємо те, що вже минуло
-  if (nowSlot != null) segs = segs.filter(s => s.to > nowSlot);
-  const shown = segs.slice(0, maxRows);
-  for (const s of shown) {
-    const current = nowSlot != null && s.from <= nowSlot && nowSlot < s.to;
+  addText(col, "Сьогодні", Font.semiboldSystemFont(14), P.text);
+  col.addSpacer(2);
+  if (unknown) { addText(col, "немає даних", Font.systemFont(12), P.sub); return; }
+  const runs = offRuns(slots);
+  if (!runs.length) { addText(col, "без відключень", Font.mediumSystemFont(13), P.tOn); return; }
+  addText(col, "без світла:", Font.systemFont(11), P.sub);
+  col.addSpacer(6);
+  const sample = "00:00–00:00";
+  const fs = [16, 15, 14, 13, 12].find(f => 12 + textW(sample, f, "semibold") <= colW) || 12;
+  const MAX = 5;
+  const shown = runs.length > MAX ? runs.slice(0, MAX - 1) : runs;
+  for (const b of shown) {
+    const past = b.offEnd <= nowSlot, current = b.offStart <= nowSlot && nowSlot < b.offEnd;
     const row = col.addStack();
     row.centerAlignContent();
     const dot = row.addStack();
-    dot.size = new Size(8, 8); dot.cornerRadius = 4; dot.backgroundColor = P[s.st];
-    row.addSpacer(4);
-    addText(row, `${slotToTime(s.from)}–${slotToTime(s.to)}`, current ? Font.semiboldSystemFont(fs) : Font.systemFont(fs), current ? P.text : P.sub);
-    row.addSpacer(4);
-    addText(row, STATE_WORDS[s.st], current ? Font.semiboldSystemFont(fs) : Font.systemFont(fs), current ? P.text : P.sub);
-    col.addSpacer(2);
+    dot.size = new Size(7, 7); dot.cornerRadius = 3.5;
+    dot.backgroundColor = past ? new Color(STATUS.off, 0.3) : P.off;
+    row.addSpacer(5);
+    addText(row, rangeText(b),
+      current ? Font.boldSystemFont(fs) : past ? Font.systemFont(fs) : Font.semiboldSystemFont(fs),
+      current ? P.tOff : past ? P.sub : P.text);
+    col.addSpacer(4);
   }
-  if (segs.length > shown.length) addText(col, `і ще ${segs.length - shown.length}…`, Font.systemFont(11), P.sub);
+  if (runs.length > shown.length) addText(col, `і ще ${runs.length - shown.length}`, Font.systemFont(11), P.sub);
 }
 
 async function renderWidget(p, family) {
@@ -761,24 +816,29 @@ async function renderWidget(p, family) {
     return w;
   }
 
-  // великий (і extraLarge на iPad): графік на сьогодні й завтра словами
+  // великий (і extraLarge на iPad): кільце доби + список відключень, внизу — завтра
   const pl = 16, pr = 16;
   const cw = W - pl - pr;
   w.setPadding(14, pl, 12, pr);
   addHeader(w, P, m, p, 22, cw);
   w.addSpacer(4);
   addLead(w, P, st, 14, cw, 2);
-  w.addSpacer(8);
-  addTimeline(w, P, m.barSlots, now, cw);
-  w.addSpacer(10);
-  const cols = w.addStack();
-  cols.layoutHorizontally();
-  cols.topAlignContent();
-  const colW = Math.floor((cw - 8) / 2);
-  addDayColumn(cols, P, "Сьогодні", m.todaySlots, st.slot, 8, m.unknown ? "немає даних" : null, colW);
-  cols.addSpacer(8);
-  addDayColumn(cols, P, "Завтра", m.tomorrowSlots, null, 8, m.unknown ? "немає даних" : "графіка ще немає", colW);
   w.addSpacer();
+  const ringSize = Math.round(Math.min(184, cw * 0.56));
+  const body = w.addStack();
+  body.layoutHorizontally();
+  body.centerAlignContent();
+  const ri = body.addImage(drawRing(m.todaySlots, now, ringSize, P, m.unknown));
+  ri.imageSize = new Size(ringSize, ringSize);
+  body.addSpacer(14);
+  addTodayList(body, P, m.todaySlots, st.slot, cw - ringSize - 14, m.unknown);
+  body.addSpacer();
+  w.addSpacer();
+  if (!m.unknown) {
+    const tomorrow = dayLine("Завтра", m.tomorrowSlots, null, cw, 12, "medium") || "Завтра: графіка ще немає";
+    addText(w, tomorrow, Font.mediumSystemFont(12), P.sub);
+    w.addSpacer(4);
+  }
   if (m.graphAt) {
     const foot = w.addStack();
     foot.addSpacer();
