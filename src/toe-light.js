@@ -640,6 +640,8 @@ const fmtHours = slots => {
   const h = offRuns(slots).reduce((a, r) => a + (r.offEnd - r.offStart), 0) / 2;
   return { h, text: `${String(h).replace(".", ",")} год` };
 };
+// минулі години на кільці: "outer" — тонка смужка по зовнішньому краю, "mid" — по центру, "inner" — по внутрішньому
+let PAST_STYLE = "outer";
 // opts.compact — для малого віджета: тонше кільце, без підписів і тексту в центрі (там живі елементи),
 // поточний час — червоний трикутничок біля кільця.
 function drawRing(slots, now, size, P, unknown, opts) {
@@ -658,25 +660,34 @@ function drawRing(slots, now, size, P, unknown, opts) {
   const pt = (a, rad) => new Point(c + rad * Math.cos(a), c + rad * Math.sin(a));
   const GAP = compact ? 0.04 : 0.03; // проміжок між годинами, рад
 
-  const sector = (a0, a1, color) => {
+  // минуле — не притушене, а тонша смужка повного кольору («бордер»)
+  const thin = Math.max(2.5, (R - r) * 0.3);
+  const band = past => {
+    if (!past || unknown) return [R, r];
+    if (PAST_STYLE === "outer") return [R, R - thin];
+    if (PAST_STYLE === "inner") return [r + thin, r];
+    const mid = (R + r) / 2; return [mid + thin / 2, mid - thin / 2];
+  };
+  const sector = (a0, a1, color, past) => {
+    const [ro, ri] = band(past);
     const n = Math.max(3, Math.ceil((a1 - a0) / 0.02));
     const p = new Path();
-    p.move(pt(a0, R));
-    for (let k = 1; k <= n; k++) p.addLine(pt(a0 + ((a1 - a0) * k) / n, R));
-    for (let k = n; k >= 0; k--) p.addLine(pt(a0 + ((a1 - a0) * k) / n, r));
+    p.move(pt(a0, ro));
+    for (let k = 1; k <= n; k++) p.addLine(pt(a0 + ((a1 - a0) * k) / n, ro));
+    for (let k = n; k >= 0; k--) p.addLine(pt(a0 + ((a1 - a0) * k) / n, ri));
     p.closeSubpath();
     ctx.addPath(p);
     ctx.setFillColor(color);
     ctx.fillPath();
   };
-  const col = (st, past) => new Color(STATUS[st] || STATUS.on, past && !unknown ? 0.3 : 1);
+  const col = st => new Color(STATUS[st] || STATUS.on);
 
   for (let h = 0; h < 24; h++) {
     const s0 = arr[h * 2], s1 = arr[h * 2 + 1];
     const p0 = h * 60 + 30 <= nowMin, p1 = (h + 1) * 60 <= nowMin;
     const a0 = ang(h * 60) + GAP / 2, am = ang(h * 60 + 30), a1 = ang((h + 1) * 60) - GAP / 2;
-    if (s0 === s1 && p0 === p1) sector(a0, a1, col(s0, p0));
-    else { sector(a0, am, col(s0, p0)); sector(am, a1, col(s1, p1)); }
+    if (s0 === s1 && p0 === p1) sector(a0, a1, col(s0), p0);
+    else { sector(a0, am, col(s0), p0); sector(am, a1, col(s1), p1); }
   }
 
   if (compact) {
