@@ -837,7 +837,7 @@ async function renderWidget(p, family) {
       left.addSpacer();
       if (st.target) addText(left, "до", Font.semiboldSystemFont(10), tint);
       r.addSpacer(5);
-      addBulb(r, P, st.state, 22).tintColor = tint;
+      addBulb(r, P, st.state, 28).tintColor = tint;
       r.addSpacer(5);
       const right = r.addStack();
       right.size = new Size(sideW, 0);
