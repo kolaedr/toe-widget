@@ -640,8 +640,6 @@ const fmtHours = slots => {
   const h = offRuns(slots).reduce((a, r) => a + (r.offEnd - r.offStart), 0) / 2;
   return { h, text: `${String(h).replace(".", ",")} год` };
 };
-// минулі години на кільці: "outer" — тонка смужка по зовнішньому краю, "mid" — по центру, "inner" — по внутрішньому
-let PAST_STYLE = "outer";
 // opts.compact — для малого віджета: тонше кільце, без підписів і тексту в центрі (там живі елементи),
 // поточний час — червоний трикутничок біля кільця.
 function drawRing(slots, now, size, P, unknown, opts) {
@@ -660,14 +658,9 @@ function drawRing(slots, now, size, P, unknown, opts) {
   const pt = (a, rad) => new Point(c + rad * Math.cos(a), c + rad * Math.sin(a));
   const GAP = compact ? 0.04 : 0.03; // проміжок між годинами, рад
 
-  // минуле — не притушене, а тонша смужка повного кольору («бордер»)
+  // минуле — не притушене, а тонка смужка повного кольору по внутрішньому краю кільця («бордер»)
   const thin = Math.max(2.5, (R - r) * 0.3);
-  const band = past => {
-    if (!past || unknown) return [R, r];
-    if (PAST_STYLE === "outer") return [R, R - thin];
-    if (PAST_STYLE === "inner") return [r + thin, r];
-    const mid = (R + r) / 2; return [mid + thin / 2, mid - thin / 2];
-  };
+  const band = past => (past && !unknown ? [r + thin, r] : [R, r]);
   const sector = (a0, a1, color, past) => {
     const [ro, ri] = band(past);
     const n = Math.max(3, Math.ceil((a1 - a0) / 0.02));
