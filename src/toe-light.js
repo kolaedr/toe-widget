@@ -825,14 +825,25 @@ async function renderWidget(p, family) {
     const hole = (D / 2 - 3 - Math.round(D * 0.1)) * 2;
 
     dial.addSpacer();
-    // рядок 1: «до 💡 4.1» — «до» й лампочка кольору стану, черга сірим; лампочка більша, посередині.
-    // Без фіксованих розмірів стеків: на iPhone Scriptable обрізав їх уміст.
+    // рядок 1: «до 💡 4.1» — лампочка рівно по центру: обабіч дві кишені однакової ширини
+    // («до» притиснуте до лампочки зліва, черга — справа). Ширина з великим запасом:
+    // тісна фіксована ширина на iPhone обрізала вміст.
     const tint = m.unknown ? P.sub : P[TIMER_COLOR[st.state]];
+    const sideW = Math.ceil(Math.max(textW("до", 10, "semibold"), textW(p.group, 10, "medium")) * 1.4) + 8;
     centered(r => {
-      if (st.target) { addText(r, "до", Font.semiboldSystemFont(10), tint); r.addSpacer(5); }
+      const left = r.addStack();
+      left.size = new Size(sideW, 0);
+      left.centerAlignContent();
+      left.addSpacer();
+      if (st.target) addText(left, "до", Font.semiboldSystemFont(10), tint);
+      r.addSpacer(5);
       addBulb(r, P, st.state, 22).tintColor = tint;
       r.addSpacer(5);
-      addText(r, p.group, Font.mediumSystemFont(10), P.sub);
+      const right = r.addStack();
+      right.size = new Size(sideW, 0);
+      right.centerAlignContent();
+      addText(right, p.group, Font.mediumSystemFont(10), P.sub);
+      right.addSpacer();
     });
     dial.addSpacer(2);
     // рядок 2: великий час рівно по центру (або короткий текст, коли змін немає)
