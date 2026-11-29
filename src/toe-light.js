@@ -79,7 +79,7 @@ function accentName(p) {
 }
 // кольори тексту статусу (таймер): на світлому фоні темніші, щоб читалися
 const TXT = {
-  light: { on: "#1E8E3E", off: "#D1342A", sw: "#C97A00" },
+  light: { on: "#1E8E3E", off: "#D1342A", sw: "#F59E0B" },
   dark:  { on: "#32D74B", off: "#FF6961", sw: "#FFB340" },
 };
 function isDark(theme) {
@@ -112,6 +112,8 @@ function makePalette(p) {
     // у DrawContext динамічні кольори ненадійні, тому для підписів під смужкою вибираємо колір одразу
     subHex: isDark(theme) ? D.sub : L.sub,
     textHex: isDark(theme) ? D.text : L.text,
+    // кольори сегментів кільця: на світлому фоні приглушені (як текст), на темному — яскраві
+    ringHex: isDark(theme) ? { on: STATUS.on, off: STATUS.off, sw: STATUS.sw } : TXT.light,
     ringBgHex: isDark(theme) ? "#3A3A3C" : "#E5E5EA",
     on: new Color(STATUS.on), off: new Color(STATUS.off), sw: new Color(STATUS.sw), unknown: new Color(STATUS.unknown),
   };
@@ -673,7 +675,7 @@ function drawRing(slots, now, size, P, unknown, opts) {
     ctx.setFillColor(color);
     ctx.fillPath();
   };
-  const col = st => new Color(STATUS[st] || STATUS.on);
+  const col = st => new Color((P.ringHex && P.ringHex[st]) || STATUS[st] || STATUS.on);
 
   for (let h = 0; h < 24; h++) {
     const s0 = arr[h * 2], s1 = arr[h * 2 + 1];
