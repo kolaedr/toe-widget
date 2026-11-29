@@ -642,8 +642,6 @@ const fmtHours = slots => {
   const h = offRuns(slots).reduce((a, r) => a + (r.offEnd - r.offStart), 0) / 2;
   return { h, text: `${String(h).replace(".", ",")} год` };
 };
-// центр малого циферблата: "stack" — лампочка, під нею «до», праворуч великий час; "nodo" — без «до»
-let CENTER_LAYOUT = "stack";
 // opts.compact — для малого віджета: тонше кільце, без підписів і тексту в центрі (там живі елементи),
 // поточний час — червоний трикутничок біля кільця.
 function drawRing(slots, now, size, P, unknown, opts) {
@@ -841,10 +839,8 @@ async function renderWidget(p, family) {
         const col = r.addStack();
         col.layoutVertically();
         col.centerAlignContent();
-        const b1 = col.addStack(); b1.addSpacer(); addBulb(b1, P, st.state, CENTER_LAYOUT === "nodo" ? 22 : 16).tintColor = tint; b1.addSpacer();
-        if (CENTER_LAYOUT !== "nodo") {
-          const b2 = col.addStack(); b2.addSpacer(); addText(b2, "до", Font.semiboldSystemFont(11), tint); b2.addSpacer();
-        }
+        const b1 = col.addStack(); b1.addSpacer(); addBulb(b1, P, st.state, 16).tintColor = tint; b1.addSpacer();
+        const b2 = col.addStack(); b2.addSpacer(); addText(b2, "до", Font.semiboldSystemFont(11), tint); b2.addSpacer();
         col.size = new Size(leftW, 0);
         r.addSpacer(4);
         addText(r, time, Font.heavySystemFont(big), tint);
