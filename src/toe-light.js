@@ -813,7 +813,7 @@ async function renderWidget(p, family) {
   const W = widgetWidth(fam === "small" ? "small" : "medium");
 
   if (fam === "small") {
-    // циферблат доби на весь віджет; всередині: черга / лампочка + «до 11:00» / час оновлення. Без таймера.
+    // циферблат доби на весь віджет; всередині: «4.1 · 💡 до» / великий час / час оновлення. Без таймера.
     w.setPadding(5, 5, 5, 5);
     const D = Math.round(W - 10);
     const row = w.addStack(); row.addSpacer();
@@ -825,36 +825,30 @@ async function renderWidget(p, family) {
     const hole = (D / 2 - 3 - Math.round(D * 0.1)) * 2;
 
     dial.addSpacer();
-    centered(r => addText(r, `черга ${p.group}`, Font.mediumSystemFont(10), P.sub));
-    dial.addSpacer(5);
-    // центральна лінія: лампочка + до якої години триває поточний стан
-    // лампочка й текст одного кольору — колір стану, на світлому фоні стриманіший
+    // рядок 1: «4.1 · 💡 до» — черга сірим, лампочка й «до» кольору стану, усе розміром як черга.
+    // Без фіксованих розмірів стеків: на iPhone Scriptable обрізав їх уміст.
     const tint = m.unknown ? P.sub : P[TIMER_COLOR[st.state]];
+    centered(r => {
+      addText(r, p.group, Font.mediumSystemFont(10), P.sub);
+      r.addSpacer(4);
+      addText(r, "·", Font.mediumSystemFont(10), P.sub);
+      r.addSpacer(4);
+      addBulb(r, P, st.state, 11).tintColor = tint;
+      if (st.target) { r.addSpacer(2); addText(r, "до", Font.semiboldSystemFont(10), tint); }
+    });
+    dial.addSpacer(2);
+    // рядок 2: великий час рівно по центру (або короткий текст, коли змін немає)
     if (st.target) {
-      // акцент на часі: ліворуч лампочка, під нею «до»; праворуч великий час
       const time = hhmm(st.target);
-      const leftW = 18;
-      const big = [34, 32, 30, 28, 26, 24, 22, 20].find(f => leftW + 4 + textW(time, f, "heavy") * 1.06 <= hole - 10) || 20;
-      centered(r => {
-        const col = r.addStack();
-        col.layoutVertically();
-        col.centerAlignContent();
-        const b1 = col.addStack(); b1.addSpacer(); addBulb(b1, P, st.state, 16).tintColor = tint; b1.addSpacer();
-        const b2 = col.addStack(); b2.addSpacer(); addText(b2, "до", Font.semiboldSystemFont(11), tint); b2.addSpacer();
-        col.size = new Size(leftW, 0);
-        r.addSpacer(4);
-        addText(r, time, Font.heavySystemFont(big), tint);
-      });
+      // запас по ширині: жирні цифри SF на iPhone ширші, ніж наші метрики
+      const big = [34, 32, 30, 28, 26, 24].find(f => textW(time, f, "heavy") * 1.12 <= hole - 22) || 24;
+      centered(r => addText(r, time, Font.heavySystemFont(big), tint));
     } else {
       const main = m.unknown ? "немає даних" : st.state === "on" ? "без відкл." : "до 24:00";
-      const fs = [18, 17, 16, 15, 14, 13].find(f => f + 6 + textW(main, f, "semibold") <= hole - 24) || 13;
-      centered(r => {
-        addBulb(r, P, st.state, fs + 2).tintColor = tint;
-        r.addSpacer(4);
-        addText(r, main, Font.semiboldSystemFont(fs), tint);
-      });
+      const fs = [18, 17, 16, 15, 14, 13].find(f => textW(main, f, "semibold") <= hole - 20) || 13;
+      centered(r => addText(r, main, Font.semiboldSystemFont(fs), tint));
     }
-    dial.addSpacer(5);
+    dial.addSpacer(2);
     centered(r => {
       const color = m.data.offline ? P.sw : P.sub;
       addSymbol(r, m.data.offline ? "wifi.slash" : "arrow.triangle.2.circlepath", SYNC_ICON, color);
