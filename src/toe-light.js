@@ -958,9 +958,19 @@ const plural = (n, one, few, many) => {
   const m10 = n % 10, m100 = n % 100;
   return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
 };
+// ---------- пошук без вибагливості ----------
+// Регістр, апострофи (' ’ ʼ `), подвійні пробіли, «м.», «с.», «вул.» і порядок слів не мають значення.
+const APOS = /[\u0027\u2018\u2019\u02BC\u0060\u00B4]/g;
+const norm = s => String(s || "").toLowerCase().replace(APOS, "").replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+const CITY_PREFIX = /^(м|місто|с|село|смт|селище|сел|хутір|х)(\s|$)/;
+const STREET_WORDS = /^(вул|вулиця|пров|провулок|просп|проспект|бульв|бульвар|пл|площа|тупик|узвіз|шосе|майдан)$/;
+const cityTokens = q => norm(q).replace(CITY_PREFIX, "").split(" ").filter(Boolean);
+const streetTokens = q => norm(q).split(" ").filter(t => t && !STREET_WORDS.test(t));
+const matchesAll = (name, tokens) => { const n = norm(name); return tokens.every(t => n.includes(t)); };
+
 // точний збіг → починається з запиту → решта, далі за абеткою
 const byRelevance = q => (a, b) => {
-  const rank = x => { const n = String(x.name).toLowerCase(); return n === q ? 0 : n.startsWith(q) ? 1 : 2; };
+  const rank = x => { const n = norm(x.name); return n === q ? 0 : n.startsWith(q) ? 1 : 2; };
   return rank(a) - rank(b) || byName(a, b);
 };
 const naturally = (a, b) => String(a.buildingName).localeCompare(String(b.buildingName), "uk", { numeric: true });
@@ -970,14 +980,24 @@ async function stepCity(prev) {
   let q = prev && prev.cityName ? prev.cityName : "";
   while (true) {
     q = await ask("Населений пункт", "Введи назву (хоча б 2 літери), наприклад «Тернопіль» або «Бучач».", q, "Назва");
-    if (q === null) return null;
-    q = q.trim();
-    if (q.length < 2) { await info("Закоротко", "Введи хоча б 2 літери."); continue; }
-    let list;
-    try { list = await searchCities(q); }
+    if (q === null) {
+      // під час першого налаштування не виходимо мовчки
+      if (prev || await confirm("Вийти з налаштування?", "Адресу ще не вибрано, віджет не зможе показати графік.", "Вийти")) return null;
+      q = "";
+      continue;
+    }
+    const tokens = cityTokens(q);
+    // на сервер шлемо найдовше слово без апострофа (у базі TOE свій апостроф і свій порядок слів), решту фільтруємо тут
+    const key = String(q).toLowerCase().replace(APOS, " ").replace(/[.,]/g, " ").replace(/\s+/g, " ").trim()
+      .replace(CITY_PREFIX, "").split(" ").sort((a, b) => b.length - a.length)[0] || "";
+    if (key.length < 2) { await info("Закоротко", "Введи хоча б 2 літери."); continue; }
+    let found;
+    try { found = await searchCities(key); }
     catch (e) { await info("Немає звʼязку з сервером TOE", String(e)); continue; }
-    if (!list.length) { await info("Нічого не знайдено", "Перевір назву або спробуй коротший запит."); continue; }
-    list.sort(byRelevance(q.toLowerCase()));
+    let list = found.filter(x => matchesAll(x.name, tokens));
+    if (!list.length) list = found; // краще показати схожі, ніж нічого
+    if (!list.length) { await info("Нічого не знайдено", `За запитом «${q.trim()}» населених пунктів немає. Спробуй коротше, наприклад перші 4–5 літер.`); continue; }
+    list.sort(byRelevance(tokens.join(" ")));
     if (list.length === 1) return list[0];
     const c = await pick("Населений пункт", `Знайдено ${list.length}`, list,
       x => [x.name, x.otg && x.otg.name ? `${x.otg.name} громада` : ""]);
@@ -994,9 +1014,9 @@ async function stepStreet(city) {
   while (true) {
     q = await ask("Вулиця", `${city.name}: ${streets.length} ${plural(streets.length, "вулиця", "вулиці", "вулиць")}. Введи частину назви або залиш порожнім, щоб побачити всі.`, q, "Назва вулиці");
     if (q === null) return null;
-    const s = q.trim().toLowerCase();
-    const list = s ? streets.filter(x => String(x.name).toLowerCase().includes(s)) : streets;
-    if (!list.length) { await info("Нічого не знайдено", "Спробуй іншу частину назви."); continue; }
+    const tokens = streetTokens(q);
+    const list = tokens.length ? streets.filter(x => matchesAll(x.name, tokens)) : streets;
+    if (!list.length) { await info("Нічого не знайдено", "Спробуй коротшу частину назви, без «вулиця» та номера будинку. Або залиш поле порожнім і вибери зі списку."); continue; }
     const st = await pick("Вулиця", `${city.name} · ${list.length}`, list, x => [x.name, ""]);
     if (st) return st;
   }
@@ -1171,6 +1191,12 @@ async function settingsMenu(p) {
         await info("Посилання скопійовано", "Хто вже встановив TOE Light, відкриє його на iPhone і отримає цю адресу без пошуку.\n\n" + link);
       }],
       ["⬇️ Перевірити оновлення", () => checkUpdate(true, true)],
+      ["🧹 Скинути налаштування", async () => {
+        if (!(await confirm("Скинути налаштування?", "Адресу, тему й сповіщення буде видалено. Наступний запуск почнеться з вибору адреси.", "Скинути"))) return;
+        if (Keychain.contains(APP.storeKey)) Keychain.remove(APP.storeKey);
+        await info("Готово", "Налаштування скинуто. Запусти скрипт ще раз.");
+        throw "reset";
+      }],
     ];
     const a = new Alert();
     a.title = "TOE Light";
@@ -1179,7 +1205,7 @@ async function settingsMenu(p) {
     a.addCancelAction("Готово");
     const i = await a.presentSheet();
     if (i < 0) return;
-    await items[i][1]();
+    try { await items[i][1](); } catch (e) { if (e === "reset") return; throw e; }
   }
 }
 
@@ -1206,7 +1232,7 @@ async function main() {
     await info("Вітаю в TOE Light ⚡️",
       "Зараз вибереш населений пункт, вулицю і будинок. Черга визначиться автоматично.");
     p = await setupWizard(null);
-    if (!p) return;
+    if (!p) { await info("Налаштування не завершено", "Запусти скрипт ще раз, коли будеш готовий вибрати адресу."); return; }
     await info("Готово ✅", `${labelOf(p)}\nчерга ${p.group}\n\nТепер додай віджет:\n${HOW_TO_ADD}`);
     const w = await renderWidget(p, "medium");
     await w.presentMedium();
