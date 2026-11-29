@@ -443,7 +443,7 @@ function drawTimeline(slots, now, width, opts) {
     i = j;
   }
   segs.forEach((s, k) => {
-    ctx.setFillColor(new Color(STATUS[s.st] || STATUS.on));
+    ctx.setFillColor(new Color((o.colors && o.colors[s.st]) || STATUS[s.st] || STATUS.on));
     const w = s.x1 - s.x0;
     const first = k === 0, last = k === segs.length - 1;
     if (first || last) {
@@ -483,7 +483,7 @@ function drawTimeline(slots, now, width, opts) {
 }
 
 function addTimeline(w, P, slots, now, width) {
-  const t = drawTimeline(slots, now, width, { labelHex: P.subHex });
+  const t = drawTimeline(slots, now, width, { labelHex: P.subHex, colors: P.ringHex });
   const img = w.addImage(t.image);
   img.imageSize = new Size(width, t.height);
   img.resizable = true;
@@ -642,6 +642,8 @@ const fmtHours = slots => {
   const h = offRuns(slots).reduce((a, r) => a + (r.offEnd - r.offStart), 0) / 2;
   return { h, text: `${String(h).replace(".", ",")} год` };
 };
+// центр малого циферблата: "stack" — лампочка, під нею «до», праворуч великий час; "nodo" — без «до»
+let CENTER_LAYOUT = "stack";
 // opts.compact — для малого віджета: тонше кільце, без підписів і тексту в центрі (там живі елементи),
 // поточний час — червоний трикутничок біля кільця.
 function drawRing(slots, now, size, P, unknown, opts) {
@@ -828,19 +830,34 @@ async function renderWidget(p, family) {
     centered(r => addText(r, `черга ${p.group}`, Font.mediumSystemFont(10), P.sub));
     dial.addSpacer(5);
     // центральна лінія: лампочка + до якої години триває поточний стан
-    // «до» напівжирне, час жирніший; лампочка й текст одного кольору — колір стану,
-    // на світлому фоні темніший (як таймер), щоб жовтий і зелений читались
-    const [pre, main] = st.target ? ["до", hhmm(st.target)]
-      : [null, m.unknown ? "немає даних" : st.state === "on" ? "без відкл." : "до 24:00"];
-    const tw = f => f + 4 + (pre ? textW(pre + " ", f, "semibold") : 0) + textW(main, f, pre ? "bold" : "semibold") * (pre ? 1.03 : 1);
-    const fs = [20, 18, 17, 16, 15, 14, 13].find(f => tw(f) <= hole - 24) || 13;
+    // лампочка й текст одного кольору — колір стану, на світлому фоні стриманіший
     const tint = m.unknown ? P.sub : P[TIMER_COLOR[st.state]];
-    centered(r => {
-      addBulb(r, P, st.state, fs + 2).tintColor = tint;
-      r.addSpacer(4);
-      if (pre) { addText(r, pre, Font.semiboldSystemFont(fs), tint); r.addSpacer(Math.round(fs * 0.25)); }
-      addText(r, main, pre ? Font.heavySystemFont(fs) : Font.semiboldSystemFont(fs), tint);
-    });
+    if (st.target) {
+      // акцент на часі: ліворуч лампочка, під нею «до»; праворуч великий час
+      const time = hhmm(st.target);
+      const leftW = 18;
+      const big = [34, 32, 30, 28, 26, 24, 22, 20].find(f => leftW + 4 + textW(time, f, "heavy") * 1.06 <= hole - 10) || 20;
+      centered(r => {
+        const col = r.addStack();
+        col.layoutVertically();
+        col.centerAlignContent();
+        const b1 = col.addStack(); b1.addSpacer(); addBulb(b1, P, st.state, CENTER_LAYOUT === "nodo" ? 22 : 16).tintColor = tint; b1.addSpacer();
+        if (CENTER_LAYOUT !== "nodo") {
+          const b2 = col.addStack(); b2.addSpacer(); addText(b2, "до", Font.semiboldSystemFont(11), tint); b2.addSpacer();
+        }
+        col.size = new Size(leftW, 0);
+        r.addSpacer(4);
+        addText(r, time, Font.heavySystemFont(big), tint);
+      });
+    } else {
+      const main = m.unknown ? "немає даних" : st.state === "on" ? "без відкл." : "до 24:00";
+      const fs = [18, 17, 16, 15, 14, 13].find(f => f + 6 + textW(main, f, "semibold") <= hole - 24) || 13;
+      centered(r => {
+        addBulb(r, P, st.state, fs + 2).tintColor = tint;
+        r.addSpacer(4);
+        addText(r, main, Font.semiboldSystemFont(fs), tint);
+      });
+    }
     dial.addSpacer(5);
     centered(r => {
       const color = m.data.offline ? P.sw : P.sub;
