@@ -640,7 +640,10 @@ const fmtHours = slots => {
   const h = offRuns(slots).reduce((a, r) => a + (r.offEnd - r.offStart), 0) / 2;
   return { h, text: `${String(h).replace(".", ",")} год` };
 };
-function drawRing(slots, now, size, P, unknown) {
+// opts.compact — для малого віджета: тонше кільце, без підписів і тексту в центрі (там живі елементи),
+// поточний час — червоний трикутничок біля кільця.
+function drawRing(slots, now, size, P, unknown, opts) {
+  const compact = !!(opts && opts.compact);
   const arr = slots || new Array(48).fill("on");
   const ctx = new DrawContext();
   ctx.size = new Size(size, size);
@@ -648,12 +651,12 @@ function drawRing(slots, now, size, P, unknown) {
   ctx.respectScreenScale = true;
 
   const c = size / 2;
-  const R = c - 6;                       // зовнішній радіус (запас під стрілку)
-  const r = R - Math.round(size * 0.14); // внутрішній радіус
+  const R = c - (compact ? 3 : 6);                          // зовнішній радіус (запас під стрілку)
+  const r = R - Math.round(size * (compact ? 0.1 : 0.14)); // внутрішній радіус
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const ang = min => (min / 1440) * 2 * Math.PI - Math.PI / 2;
   const pt = (a, rad) => new Point(c + rad * Math.cos(a), c + rad * Math.sin(a));
-  const GAP = 0.03; // проміжок між годинами, рад
+  const GAP = compact ? 0.04 : 0.03; // проміжок між годинами, рад
 
   const sector = (a0, a1, color) => {
     const n = Math.max(3, Math.ceil((a1 - a0) / 0.02));
@@ -674,6 +677,17 @@ function drawRing(slots, now, size, P, unknown) {
     const a0 = ang(h * 60) + GAP / 2, am = ang(h * 60 + 30), a1 = ang((h + 1) * 60) - GAP / 2;
     if (s0 === s1 && p0 === p1) sector(a0, a1, col(s0, p0));
     else { sector(a0, am, col(s0, p0)); sector(am, a1, col(s1, p1)); }
+  }
+
+  if (compact) {
+    const an = ang(nowMin);
+    // червоний трикутничок, вістрям заходить на кільце, всередину вилазить лише на ~5 pt — не чіпає текст;
+    // біла обводка, щоб видно на будь-якому кольорі
+    const tip = r + 5, base = r - 5, half = 5.5 / (r - 5);
+    const tri = () => { const p = new Path(); p.move(pt(an, tip)); p.addLine(pt(an - half, base)); p.addLine(pt(an + half, base)); p.closeSubpath(); ctx.addPath(p); };
+    ctx.setStrokeColor(new Color("#FFFFFF")); ctx.setLineWidth(3); tri(); ctx.strokePath();
+    ctx.setFillColor(new Color("#FF3B30")); tri(); ctx.fillPath();
+    return ctx.getImage();
   }
 
   // підписи годин усередині кільця
@@ -780,22 +794,37 @@ async function renderWidget(p, family) {
   const W = widgetWidth(fam === "small" ? "small" : "medium");
 
   if (fam === "small") {
-    const pl = 12, pr = 12;
-    const cw = W - pl - pr;
-    w.setPadding(12, pl, 10, pr);
-    // заголовок: найбільший шрифт, що влізає
-    const ts = [16, 15, 14, 13].find(s => s + 6 + textW(st.title, s, "bold") <= cw) || 13;
-    const hr = w.addStack(); hr.centerAlignContent();
-    addBulb(hr, P, st.state, ts); hr.addSpacer(6);
-    addText(hr, st.title, Font.boldSystemFont(ts), P.text); hr.addSpacer();
-    w.addSpacer(4);
-    addLead(w, P, st, 12, cw, 2);
-    w.addSpacer();
-    addTimeline(w, P, m.barSlots, now, cw);
-    w.addSpacer(4);
-    const foot = w.addStack(); foot.centerAlignContent();
-    addSync(foot, P, m, p, cw);
-    foot.addSpacer();
+    // циферблат доби на весь віджет; всередині: черга / лампочка + «до 11:00» / час оновлення. Без таймера.
+    w.setPadding(5, 5, 5, 5);
+    const D = Math.round(W - 10);
+    const row = w.addStack(); row.addSpacer();
+    const dial = row.addStack();
+    dial.size = new Size(D, D);
+    dial.backgroundImage = drawRing(m.unknown ? null : m.todaySlots, now, D, P, m.unknown, { compact: true });
+    dial.layoutVertically();
+    const centered = fn => { const r = dial.addStack(); r.centerAlignContent(); r.addSpacer(); fn(r); r.addSpacer(); };
+    const hole = (D / 2 - 3 - Math.round(D * 0.1)) * 2;
+
+    dial.addSpacer();
+    centered(r => addText(r, `черга ${p.group}`, Font.mediumSystemFont(10), P.sub));
+    dial.addSpacer(5);
+    // центральна лінія: лампочка + до якої години триває поточний стан
+    const until = st.target ? `до ${hhmm(st.target)}` : m.unknown ? "немає даних" : st.state === "on" ? "без відкл." : "до 24:00";
+    const fs = [20, 18, 17, 16, 15, 14, 13].find(f => f + 4 + textW(until, f, "semibold") <= hole - 24) || 13;
+    centered(r => {
+      addBulb(r, P, st.state, fs + 2);
+      r.addSpacer(4);
+      addText(r, until, Font.semiboldSystemFont(fs), P.text);
+    });
+    dial.addSpacer(5);
+    centered(r => {
+      const color = m.data.offline ? P.sw : P.sub;
+      addSymbol(r, m.data.offline ? "wifi.slash" : "arrow.triangle.2.circlepath", SYNC_ICON, color);
+      r.addSpacer(3);
+      addText(r, m.syncText, Font.systemFont(SYNC_SIZE), color);
+    });
+    dial.addSpacer();
+    row.addSpacer();
     return w;
   }
 
