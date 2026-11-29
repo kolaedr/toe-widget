@@ -830,7 +830,7 @@ async function renderWidget(p, family) {
     const tint = m.unknown ? P.sub : P[TIMER_COLOR[st.state]];
     centered(r => {
       if (st.target) { addText(r, "до", Font.semiboldSystemFont(10), tint); r.addSpacer(5); }
-      addBulb(r, P, st.state, 16).tintColor = tint;
+      addBulb(r, P, st.state, 22).tintColor = tint;
       r.addSpacer(5);
       addText(r, p.group, Font.mediumSystemFont(10), P.sub);
     });
