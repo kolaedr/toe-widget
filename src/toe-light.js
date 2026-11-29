@@ -684,6 +684,21 @@ function drawRing(slots, now, size, P, unknown, opts) {
   }
 
   if (compact) {
+    // підписи годин (0, 3, 6 …) у місці, що звільнилось над тонкими минулими сегментами
+    if (!unknown) {
+      const fsz = Math.max(7, Math.round((R - r - thin) * 0.75));
+      const rad = (R + r + thin) / 2;
+      ctx.setFont(Font.semiboldSystemFont(fsz));
+      ctx.setTextColor(new Color(P.subHex));
+      ctx.setTextAlignedCenter();
+      for (let h = 0; h < 24; h += 3) {
+        if (nowMin - h * 60 < 45) continue; // ще не минуло або поруч трикутник «зараз»
+        if (h === 0 && 1440 - nowMin < 45) continue; // перед північчю трикутник підходить до «0» з іншого боку
+        // «0» трохи зсуваємо в нульову годину: ліворуч від нього 23-тя, ще товста
+        const q = pt(ang(h * 60 + (h === 0 ? 12 : 0)), rad);
+        ctx.drawTextInRect(String(h), new Rect(q.x - 10, q.y - fsz * 0.62, 20, fsz + 4));
+      }
+    }
     const an = ang(nowMin);
     // червоний трикутничок, вістрям заходить на кільце, всередину вилазить лише на ~5 pt — не чіпає текст;
     // біла обводка, щоб видно на будь-якому кольорі
